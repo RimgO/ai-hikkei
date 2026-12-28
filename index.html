@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>筆景</title>
+<meta name="claude:search" content="Turns any photo or picture into a 3D painting made of brush strokes that you can look around in. Pick an image, choose a style (oil, impressionist, watercolour, pencil, ink, pointillism), drag to move the viewpoint, and compare with plain Gaussian splats. Full-screen canvas with a control panel, in Japanese. Similar to a painterly Gaussian splatting viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Yuji+Syuku&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16181d);--ink:light-dark(#14161a,#f1f2f4);--sub:light-dark(#5a606b,#a3a9b5);--line:light-dark(#d9dce2,#343843);--soft:light-dark(#eef0f4,#232730);--ac:light-dark(#1740c9,#8fa9ff);--acink:light-dark(#fff,#0c1230)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow:hidden}
+button,input,label.btn{font:inherit;color:inherit}
+button,label.btn{cursor:pointer;border:0;background:var(--soft);border-radius:10px;min-height:44px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:focus-visible,input:focus-visible,label.btn:focus-within{outline:3px solid var(--ac);outline-offset:2px}
+.main{background:var(--ac)!important;color:var(--acink)!important;font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#stage{position:fixed;inset:0 340px 0 0;background:#efe9dc;overflow:hidden}
+#gl{width:100%;height:100%;display:block;touch-action:none;cursor:grab}#gl:active{cursor:grabbing}
+#msg{position:absolute;left:50%;top:16px;transform:translateX(-50%);max-width:calc(100% - 32px);background:#14161a;color:#fff;padding:8px 16px;border-radius:22px;font-size:14px;text-align:center}
+#msg[hidden]{display:none}
+#credit{position:absolute;left:12px;bottom:10px;font-size:13px;color:#14161a;background:#ffffffd9;padding:2px 8px;border-radius:6px}#credit:empty{display:none}
+#drop{position:absolute;inset:12px;border:3px dashed #1740c9;border-radius:16px;background:#fffffff0;color:#1740c9;font-size:22px;font-weight:700;display:none;place-items:center}
+.over #drop{display:grid}
+#panel{position:fixed;inset:0 0 0 auto;width:340px;background:var(--bg);display:flex;flex-direction:column}
+#panel header{display:flex;align-items:center;gap:8px;padding:12px 16px 8px}
+h1{font:400 32px/1.1 "Yuji Syuku",serif;margin:0;flex:1}
+#fold{display:none}
+#body{overflow-y:auto;padding:4px 16px 24px;flex:1;overscroll-behavior:contain}
+h2{font-size:14px;font-weight:700;margin:20px 0 8px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+#pick{position:relative;overflow:hidden;min-height:50px;font-size:16px}#pick input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+#samples{margin-top:8px}#samples button{padding:0;height:64px;overflow:hidden;background-size:cover;background-position:center;align-items:flex-end}
+#samples span{background:#14161acc;color:#fff;font-size:13px;width:100%;text-align:center}
+.seg{display:flex;background:var(--soft);border-radius:10px;padding:3px}.seg button{flex:1;background:none;padding:0 6px;min-height:42px}
+[aria-pressed=true]{background:var(--bg)!important;box-shadow:0 0 0 2px var(--ac) inset;font-weight:700}
+@media(max-width:760px){
+ #stage{inset:0}#panel{inset:auto 0 0 0;width:auto;height:46dvh;border-radius:18px 18px 0 0;box-shadow:0 -4px 24px #0003;transition:height .25s}
+ #panel.closed{height:64px}#panel.closed #body{visibility:hidden}#fold{display:inline-flex}#panel header{padding:10px 12px 6px 16px}
+ h1{font-size:28px}#credit{top:12px;bottom:auto}#msg{top:48px}
+}
+</style>
+<div id="stage"><canvas id="gl" aria-label="筆致で描かれた3Dの絵。ドラッグで視点を動かせます" tabindex="0"></canvas>
+<div id="credit"></div><div id="msg" role="status">準備しています</div><div id="drop">ここに画像をドロップ</div></div>
+<style>
+#styles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#styles button{flex-direction:column;gap:2px;padding:6px 4px;font-size:14px;background:var(--soft)}#styles canvas{width:100%;height:34px;border-radius:6px}
+.sl{display:grid;grid-template-columns:6.2em 1fr 2.6em;align-items:center;gap:8px;min-height:44px;font-size:14px}
+.sl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--sub)}
+input[type=range]{width:100%;accent-color:var(--ac);height:32px;margin:0;touch-action:pan-y}
+#papers button{min-height:44px;border:1px solid var(--line);font-size:13px}
+.note{font-size:13px;color:var(--sub);margin:10px 0 0}.note a{color:var(--ac)}
+</style>
+<aside id="panel" aria-label="操作パネル"><header><h1>筆景</h1><button id="replay">描く様子を再生</button><button id="fold" aria-expanded="true" aria-label="パネルを開閉"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3 6l6 6 6-6"/></svg></button></header>
+<div id="body">
+<label class="btn main" id="pick" style="width:100%">画像を選んで描く<input type="file" id="file" accept="image/*"></label>
+<div class="row" id="samples"></div>
+<h2>表示</h2>
+<div class="seg" id="mode"><button data-v="stroke">筆致</button><button data-v="gauss">ガウシアン</button></div>
+<h2>画風</h2><div id="styles"></div>
+<h2>調整</h2><div id="sliders"></div>
+<h2>紙の色</h2><div class="row" id="papers"></div>
+<h2>動き</h2>
+<div class="row"><button id="sway">視点をゆらす</button><button id="home">正面に戻す</button></div>
+<h2>保存</h2>
+<div class="row"><button id="png">画像(PNG)</button><button id="splat">3D(.splat)</button></div>
+<p class="note">.splatはZIPで保存されます。中のファイルは<a href="https://www.gsploot.com/" target="_blank" rel="noopener">sploot</a>などのビューアで開けます。</p>
+<p class="note">画像は端末の中だけで処理し、どこにも送信しません。1枚の画像から奥行きを推定するため、横や裏側は再現できません。</p>
+<p class="note">着想元: <a href="https://github.com/david-lu/sploot" target="_blank" rel="noopener">sploot (David Lu)</a>。コードと筆の素材は独自に作成。奥行き推定: MiDaS v2.1 small (MIT)。<a href="licenses.txt" target="_blank">ライセンス</a>。Created by RinK</p>
+</div></aside>
+<script type="module">
+const $ = i => document.getElementById(i), cv = $('gl'), stage = $('stage'), panel = $('panel');
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const say = t => { $('msg').hidden = !t; $('msg').textContent = t || ''; };
+
+// ---- 設定 ----
+// brush: 0油 1水彩 2鉛筆 3墨 4点
+const STYLES = {
+  oil:    { name: '油彩',   brush: 0, size: 1,   len: 1,   detail: 4, relief: .45, sat: 1.12, light: 0,   boil: .25, alpha: 1,   ink: 0,  mono: 0,  hue: .018, paper: 0 },
+  impre:  { name: '印象派', brush: 0, size: 1.3, len: .9,  detail: 3.3, relief: .85, sat: 1.4, light: .05, boil: .4, alpha: 1,   ink: 0,  mono: 0,  hue: .065, paper: 0 },
+  water:  { name: '水彩',   brush: 1, size: 1.35, len: .8, detail: 3.6, relief: 0,  sat: 1.1, light: .07, boil: .15, alpha: .62, ink: 0,  mono: 0,  hue: .03, paper: 1 },
+  pencil: { name: '鉛筆',   brush: 2, size: .8,  len: 1.7, detail: 4, relief: 0,  sat: 1,  light: 0,   boil: .3,  alpha: .95, ink: 1, mono: .75, hue: 0,   paper: 1 },
+  sumi:   { name: '墨',     brush: 3, size: 1.1, len: 1.3, detail: 3.5, relief: 0, sat: 1, light: 0,   boil: .2,  alpha: .9,  ink: 1,  mono: 1,  hue: 0,   paper: 2 },
+  dots:   { name: '点描',   brush: 4, size: 1.05, len: .4, detail: 4, relief: .4, sat: 1.4, light: .04, boil: .2, alpha: 1,   ink: 0,  mono: 0,  hue: .075, paper: 0 },
+};
+const PAPERS = [['生成り', '#efe6d2'], ['白', '#fbfaf6'], ['和紙', '#e9dfc6'], ['黒', '#17181c']];
+const SLIDERS = [['size', '筆の大きさ', .4, 2.5], ['len', '筆の長さ', .3, 2.5], ['detail', '描き込み', 1, 4], ['relief', '絵具の盛り', 0, 1.5], ['depth', '奥行き', 0, 1.6], ['haze', '遠くの霞', 0, 1], ['sat', '鮮やかさ', 0, 2], ['light', '明るさ', -.3, .3], ['boil', '筆のゆらぎ', 0, 1]];
+const S = { style: 'oil', mode: 'stroke', sway: !still, depth: .7, haze: 0, ...STYLES.oil, ...(still ? { boil: 0 } : {}) };
+try { const o = JSON.parse(localStorage.hikkei || '{}'); for (const k in S) if (typeof o[k] === typeof S[k]) S[k] = o[k]; if (!STYLES[S.style]) S.style = 'oil'; if (!PAPERS[S.paper]) S.paper = 0; } catch {}
+const hot = self.claude?.hot;
+const save = () => { try { localStorage.hikkei = JSON.stringify(S); } catch {} };
+hot?.snapshot?.(() => S);
+
+// ---- WebGL ----
+const gl = cv.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+if (!gl) { say('この端末ではWebGL2が使えないため表示できません'); throw new Error('no webgl2'); }
+const prog = (vs, fs) => {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, '#version 300 es\nprecision highp float;precision highp int;\n' + s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
+    gl.attachShader(p, o);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u };
+};
+
+const K = .92; // 視差1あたりの画角(長辺の見かけの幅)
+const P1 = prog(`
+uniform highp sampler2D uData;uniform mat4 uV;uniform vec2 uProj,uOff;uniform float uFar,uSize,uLen,uDetail,uHue,uBoil,uTick,uT,uGauss,uHaze,uMinPx;uniform vec3 uHazeC;
+layout(location=0) in uint aI;
+out vec2 vq;out vec3 vc;flat out float vk;flat out float vl;out float vp;
+float h(float n){return fract(sin(n*91.345)*47453.5453);}
+void main(){
+  int i=int(aI)*3;vec4 a=texelFetch(uData,ivec2(i%1536,i/1536),0),b=texelFetch(uData,ivec2((i+1)%1536,(i+1)/1536),0),c=texelFetch(uData,ivec2((i+2)%1536,(i+2)/1536),0);
+  float layer=floor(c.w),sd=fract(c.w),id=float(aI);
+  vec2 q=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.-1.;
+  vq=q;vk=floor(h(id+.5)*4.);vl=layer;gl_Position=vec4(2.,2.,2.,1.);
+  // 描き進める演出: 大きい筆から順に、筆の始点から伸びる
+  float t=(layer+sd)/5.;vp=clamp((uT-t)*12.,0.,1.);
+  if(uGauss<.5&&(vp<=0.||layer+sd*.98>uDetail+1.))return;
+  float w=1.-1./uFar,z=1./mix(1./uFar,1.,a.z),K=${K};
+  float ang=a.w;vec2 uv=a.xy;float hl=b.z,hw=b.w;
+  if(uGauss<.5){
+    float r=uBoil*.5;
+    ang+=(h(id+uTick*7.1)-.5)*r*min(1.,.012/hl);
+    uv+=(vec2(h(id*1.3+uTick*3.7),h(id*1.7+uTick*5.3))-.5)*r*.005;
+    hl*=uSize*uLen;hw*=uSize;hl=max(hl,hw*.55);
+  }
+  vec2 d1=vec2(cos(ang),sin(ang)),d2=vec2(-d1.y,d1.x),g=clamp(-z*z*w*b.xy,-2.5*z,2.5*z);
+  if(uGauss>.5){hl*=2.6;hw*=2.6;}
+  vec3 P=vec3(uv.x*z*K,-uv.y*z*K,-z);
+  vec2 e=d1*q.x*hl+d2*q.y*hw;float dz=dot(g,e);
+  P+=vec3(e.x*z*K+uv.x*K*dz,-(e.y*z*K+uv.y*K*dz),-dz);
+  vec4 v=uV*vec4(P,1.);if(v.z>-.05)return;
+  gl_Position=vec4(v.xy*uProj+uOff*-v.z,(-v.z-.1),-v.z);
+  gl_Position.z=0.;
+  vec3 col=c.rgb;
+  if(uGauss<.5){vec3 r=vec3(h(id+1.1),h(id+2.2),h(id+3.3))-.5;col+=r*uHue*2.*(.35+dot(col,vec3(.33)));col*=1.+(h(id+4.4)-.5)*.10;}
+  float far=1.-a.z;col=mix(col,uHazeC,uHaze*far*far*.95);
+  vc=clamp(col,0.,1.);
+}`, `
+uniform mediump sampler2DArray uTex;uniform float uBrush,uGauss,uAlpha,uInk,uMono,uDark;uniform vec3 uPap;
+in vec2 vq;in vec3 vc;flat in float vk;flat in float vl;in float vp;
+layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;
+void main(){
+  if(uGauss>.5){float r=dot(vq,vq)*3.4;float a=exp(-r)*.96;if(a<.01)discard;o0=vec4(vc*a,a);o1=vec4(0.,0.,0.,a);return;}
+  if(vq.x*.5+.5>vp)discard;
+  vec2 t=texture(uTex,vec3(vq*.5+.5,uBrush*4.+vk)).rg;
+  float a=t.r*uAlpha;vec3 col=vc;
+  if(uInk>.5){ // 鉛筆・墨: 明るいところは紙の色を残す
+    float l=dot(vc,vec3(.3,.59,.11)),k=smoothstep(.06,.8,l);
+    vec3 tint=vc/max(l,.08)*.2,ink=uDark>.5?vec3(.95):mix(clamp(tint,0.,.6),vec3(.09,.09,.11),uMono);
+    if(uDark>.5)k=1.-k;
+    k=clamp(k+(t.g-.5)*.12,0.,1.);col=mix(ink,uPap,k);
+  }else col*=1.+(t.g-.5)*.26;
+  if(a<.012)discard;
+  a=min(a,1.);o0=vec4(clamp(col,0.,1.)*a,a);o1=vec4(t.g*a,0.,0.,a);
+}`);
+const P2 = prog(`out vec2 u;void main(){u=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(u*2.-1.,0.,1.);}`, `
+uniform sampler2D uC,uH;uniform vec3 uPaper;uniform float uRelief,uSat,uLight,uGrain,uPx;in vec2 u;out vec4 o;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
+float pap(vec2 p){return n(p*.55)*.6+n(p*.17+9.)*.4;}
+void main(){
+  vec2 s=vec2(textureSize(uC,0)),px=1./s,p=u*s/uPx;
+  vec4 c=texture(uC,u);
+  float pg=pap(p),pg2=pap(p+vec2(1.2,-1.2));
+  vec3 paper=uPaper*(1.+(pg-pg2)*.13*uGrain+(pg-.5)*.03);
+  vec3 col=c.rgb/max(c.a,1e-3);
+  float l=dot(col,vec3(.3,.59,.11));col=mix(vec3(l),col,uSat);col+=uLight;
+  col=clamp(col,0.,1.);
+  vec2 q=px*uPx;float hx=texture(uH,u+vec2(q.x,0)).r-texture(uH,u-vec2(q.x,0)).r,hy=texture(uH,u+vec2(0,q.y)).r-texture(uH,u-vec2(0,q.y)).r;
+  vec3 N=normalize(vec3(-vec2(hx,hy)*uRelief*2.2,1.)),Ld=normalize(vec3(-.5,.62,.75));
+  float df=dot(N,Ld)/Ld.z,sp=pow(max(0.,dot(N,normalize(Ld+vec3(0,0,1)))),42.)-pow(dot(vec3(0,0,1),normalize(Ld+vec3(0,0,1))),42.);
+  col=col*mix(1.,df,.55)+max(0.,sp)*.16*min(1.,uRelief);
+  col*=1.+(pg-pg2)*.05*uGrain;
+  o=vec4(clamp(mix(paper,col,c.a),0.,1.),1.);
+}`);
+
+// ---- 筆の形(すべて手続き生成) ----
+const TW = 256, TH = 64;
+function brushes() {
+  const out = new Uint8Array(TW * TH * 2 * 20), hs = (x, y, s) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const N = (x, y, s) => { const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b); return (hs(i, j, s) * (1 - u) + hs(i + 1, j, s) * u) * (1 - v) + (hs(i, j + 1, s) * (1 - u) + hs(i + 1, j + 1, s) * u) * v; };
+  const ss = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+  for (let k = 0; k < 20; k++) {
+    const type = k >> 2, s = k * 13.7;
+    for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
+      const x = (i + .5) / TW * 2 - 1, y = (j + .5) / TH * 2 - 1; let a = 0, h = .5;
+      const yy = y + (N(x * 1.6 + 5, 1, s) - .5) * .22; // 筆の軽い反り
+      if (type === 0 || type === 3) {
+        const dry = type === 3, f = dry ? 26 : 15, br = .65 * N(x * 1.1 + 3, yy * f, s) + .35 * N(x * 2.6, yy * f * 2.3, s + 1);
+        const st = -.93 + .16 * N(yy * 7, 2, s + 2), en = .95 - (dry ? .55 : .34) * N(yy * 11, 3, s + 3);
+        const wd = .86 - .16 * N(x * 3, 7, s + 4) - .16 * ss(.3, 1, x);
+        a = ss(st, st + .07, x) * (1 - ss(en - .12, en, x)) * (1 - ss(wd - .12, wd + .04, Math.abs(yy)));
+        const dr = ss(dry ? -.5 : .1, 1.05, x) * (dry ? .8 : .5) + (dry ? .22 : 0);
+        a *= ss(dr - .16, dr + .16, br + (dry ? .02 : .12)); h = br * .85 + .3 * ss(.45, .85, Math.abs(yy)) * (1 - ss(.8, .95, Math.abs(yy)));
+      } else if (type === 1) {
+        const r = Math.pow(Math.pow(Math.abs(x), 3) + Math.pow(Math.abs(y), 2.6), 1 / 2.8) + (N(x * 3 + 4, y * 2 + 4, s) - .5) * .36 + (N(x * 9, y * 5, s + 1) - .5) * .1;
+        a = (1 - ss(.74, .84, r)) * (.6 + .24 * N(x * 4, y * 3, s + 2) + .34 * ss(.52, .76, r));
+      } else if (type === 2) {
+        const ln = Math.max(0, 1 - Math.abs(((yy * 1.5 + 9 + .12 * N(x * 3, 5, s)) % 1) - .5) * 2.3), g = N(i * .8, j * .75, s) * .6 + N(i * .33, j * .3, s + 1) * .4;
+        a = ss(-.98, -.7, x) * (1 - ss(.55, .98, x)) * (1 - ss(.7, .95, Math.abs(y))) * ln * ss(.28, .62, g + ln * .16);
+      } else {
+        const r = Math.hypot(x, y) + (N(x * 3 + 4, y * 3 + 4, s) - .5) * .24; a = 1 - ss(.74, .86, r); h = .35 + .5 * ss(.35, .72, r) * N(x * 5, y * 9, s) + .2 * (y + 1) / 2;
+      }
+      const o = (k * TW * TH + j * TW + i) * 2; out[o] = Math.min(255, a * 255); out[o + 1] = Math.max(0, Math.min(255, h * 255));
+    }
+  }
+  return out;
+}
+const BR = brushes(), tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RG8, TW, TH, 20, 0, gl.RG, gl.UNSIGNED_BYTE, BR);
+gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+
+// ---- 画面用バッファ ----
+const fbo = gl.createFramebuffer(), tc = gl.createTexture(), th = gl.createTexture();
+let fw = 0, fh = 0;
+function target(w, h) {
+  if (w === fw && h === fh) return;
+  fw = w; fh = h; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  [tc, th].forEach((t, i) => {
+    gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0);
+  });
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+}
+
+// ---- シーン ----
+let scene = null, dirty = true, T = 1.3, playing = 0;
+const cam = { yaw: 0, pitch: 0, zoom: 1, px: 0, py: 0 }, far = () => 1 + S.depth * 3;
+function cloud(data, gauss) {
+  const n = data.length / 12, h = Math.ceil(n * 3 / 1536), buf = new Float32Array(1536 * h * 4); buf.set(data);
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1536, h, 0, gl.RGBA, gl.FLOAT, buf);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const vao = gl.createVertexArray(), vb = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, n * 4, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(0, 1); gl.bindVertexArray(null);
+  return { n, data, t, vao, vb, gauss, order: new Uint32Array(n), key: new Uint16Array(n), last: null };
+}
+const cnt = new Uint32Array(65537);
+function sort(c, V) { // 奥から手前へ。同じ奥行きなら大きい筆を先に置く
+  const k = [V[2], V[6], V[10], V[14], far()];
+  if (c.last && k.every((v, i) => Math.abs(v - c.last[i]) < .002)) return;
+  c.last = k;
+  const { data: d, n, key, order } = c, a = 1 / k[4], b = 1 - a, bias = c.gauss ? 0 : .02, lo = Math.log(.05), sc = 65535 / (Math.log(14) - lo);
+  cnt.fill(0);
+  for (let i = 0, o = 0; i < n; i++, o += 12) {
+    const z = 1 / (a + b * d[o + 2]), vz = -(k[0] * d[o] * z * K - k[1] * d[o + 1] * z * K - k[2] * z + k[3]);
+    const l = d[o + 11], q = 65535 - Math.max(0, Math.min(65535, (Math.log(Math.max(.05, vz)) + (4 - (l | 0)) * bias + (l % 1) * .004 - lo) * sc)) | 0;
+    key[i] = q; cnt[q + 1]++;
+  }
+  for (let i = 0; i < 65536; i++) cnt[i + 1] += cnt[i];
+  for (let i = 0; i < n; i++) order[cnt[key[i]]++] = i;
+  gl.bindBuffer(gl.ARRAY_BUFFER, c.vb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, order);
+}
+function view(t) {
+  const zp = 1 / (1 / far() + (1 - 1 / far()) * scene.pivot), sw = S.sway ? 1 : 0;
+  const y = cam.yaw + sw * Math.sin(t * .5) * .13, p = cam.pitch + sw * Math.sin(t * .37 + 1) * .045;
+  const cy = Math.cos(y), sy = Math.sin(y), cp = Math.cos(p), sp = Math.sin(p);
+  // V = T(0,0,-zp*zoom) Rx Ry T(pan,zp)
+  const r = [cy, sp * sy, -cp * sy, 0, 0, cp, sp, 0, sy, -sp * cy, cp * cy, 0], tx = cam.px, ty = cam.py;
+  return new Float32Array([...r, r[0] * tx + r[4] * ty + r[8] * zp, r[1] * tx + r[5] * ty + r[9] * zp, r[2] * tx + r[6] * ty + r[10] * zp - zp * cam.zoom, 1]);
+}
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
+function draw(w, h, V, tick, ins, px) { // ins: パネルに隠れる下側の高さ(px)
+  target(w, h);
+  const M = Math.max(scene.W, scene.H), iw = scene.W / M, ih = scene.H / M, m = ins ? .94 : 1, s = Math.min(w * m / iw, (h - ins) * m / ih) / K;
+  const c = S.mode === 'gauss' ? scene.gauss : scene.strokes, st = STYLES[S.style];
+  sort(c, V);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(P1.p); const u = P1.u, f = (n, v) => gl.uniform1f(u[n], v);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, c.t); gl.uniform1i(u.uData, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.uniform1i(u.uTex, 1);
+  gl.uniformMatrix4fv(u.uV, false, V); gl.uniform2f(u.uProj, 2 * s / w, 2 * s / h); gl.uniform2f(u.uOff, 0, ins / h);
+  f('uFar', far()); f('uSize', S.size); f('uLen', S.len); f('uDetail', S.detail); f('uHue', st.hue); f('uBoil', S.boil); f('uTick', tick); f('uT', T);
+  f('uGauss', c.gauss ? 1 : 0); f('uHaze', S.haze); gl.uniform3fv(u.uHazeC, scene.haze); f('uBrush', st.brush); f('uAlpha', st.alpha); f('uInk', st.ink); f('uMono', st.mono); f('uDark', S.paper === 3 ? 1 : 0); gl.uniform3fv(u.uPap, hex(PAPERS[S.paper][1]));
+  gl.bindVertexArray(c.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, c.n); gl.bindVertexArray(null);
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.useProgram(P2.p);
+  const v = P2.u; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tc); gl.uniform1i(v.uC, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, th); gl.uniform1i(v.uH, 1);
+  gl.uniform3fv(v.uPaper, hex(PAPERS[S.paper][1])); gl.uniform1f(v.uRelief, c.gauss ? 0 : S.relief); gl.uniform1f(v.uSat, c.gauss ? 1 : S.sat); gl.uniform1f(v.uLight, c.gauss ? 0 : S.light); gl.uniform1f(v.uGrain, c.gauss ? 0 : 1); gl.uniform1f(v.uPx, px);
+  gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0);
+}
+let q = 1, ema = 20, lastT = 0, lastTick = -1, time = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(100, now - lastT); lastT = now;
+  if (!scene || document.hidden) return;
+  if (S.sway && !held) time += dt / 1000;
+  if (playing) { T += dt / 5200; if (T > 1.15) { T = 1.3; playing = 0; } dirty = true; }
+  const tick = S.boil > 0 && S.mode === 'stroke' ? Math.floor(now / 170) % 997 : 0;
+  if (!(dirty || S.sway || tick !== lastTick)) return;
+  if (S.sway || held) { ema = ema * .92 + dt * .08; if (ema > 38 && q > .5) { q -= .08; ema = 26; } else if (ema < 18 && q < 1) { q = Math.min(1, q + .02); } }
+  const r = stage.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2) * q, k = Math.min(dpr, Math.sqrt(2.2e6 / (r.width * r.height)));
+  const w = Math.max(2, Math.round(r.width * k)), h = Math.max(2, Math.round(r.height * k));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const ins = innerWidth <= 760 ? Math.max(0, panel.offsetHeight) * k : 0;
+  draw(w, h, view(time), tick, Math.min(ins, h * .6), Math.max(.6, k * .8)); dirty = false; lastTick = tick;
+}
+
+// ---- 画像の読み込み ----
+let worker, job = 0;
+const fail = t => { say(t); setTimeout(() => say(''), 6000); };
+function start() {
+  worker = new Worker(new URL('./worker.js', location.href), { type: 'module' });
+  worker.onerror = e => fail('処理を開始できませんでした。ページを再読み込みしてください。' + (e.message ? '(' + e.message + ')' : ''));
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === 'progress') return say(m.text);
+    if (m.type === 'error') return m.id === job && fail('画像を変換できませんでした: ' + m.text);
+    if (m.id !== job) return;
+    if (scene) for (const c of [scene.strokes, scene.gauss]) { gl.deleteTexture(c.t); gl.deleteBuffer(c.vb); gl.deleteVertexArray(c.vao); }
+    scene = { W: m.W, H: m.H, haze: m.haze, pivot: m.pivot, strokes: cloud(m.strokes, false), gauss: cloud(m.gauss, true) };
+    home(); if (m.approx) { console.warn(m.approx); fail('奥行きモデルが動かないため、簡易な奥行きで表示しています'); } else say('');
+    if (!still) play(); else dirty = true;
+  };
+}
+const px = (im, max) => {
+  const w0 = im.width || im.naturalWidth, h0 = im.height || im.naturalHeight, k = Math.min(1.6, max / Math.max(w0, h0)), W = Math.max(8, Math.round(w0 * k)), H = Math.max(8, Math.round(h0 * k));
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, W, H); return { W, H, d: x.getImageData(0, 0, W, H).data };
+};
+const load = src => new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ng(new Error('この画像形式は開けません')); i.src = src; });
+async function open(src, depthSrc, credit) {
+  const id = ++job; say('画像を読み込み中');
+  try {
+    const im = await load(src), a = px(im, 768), msg = { id, W: a.W, H: a.H, rgba: a.d };
+    if (depthSrc) { const di = await load(depthSrc), c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.drawImage(di, 0, 0); const b = x.getImageData(0, 0, 256, 256).data; msg.depth = Float32Array.from({ length: 65536 }, (_, i) => b[i * 4] / 255); msg.dw = msg.dh = 256; }
+    if (id !== job) return;
+    $('credit').textContent = credit || ''; worker.postMessage(msg);
+  } catch (e) { if (id === job) fail(e.message); }
+}
+async function openFile(f) {
+  if (!f || !/^image\//.test(f.type || 'image/')) return fail('画像ファイルを選んでください');
+  const u = URL.createObjectURL(f); await open(u); URL.revokeObjectURL(u);
+}
+const SAMPLES = [['楼閣', 'china', '写真: danielbuechele (CC BY 2.0)'], ['コーヒー', 'coffee', ''], ['猫', 'cat', '']];
+$('samples').innerHTML = SAMPLES.map(([n, f], i) => `<button data-i="${i}" style="background-image:url(img/${f}.jpg)"><span>${n}</span></button>`).join('');
+const sample = i => open(`img/${SAMPLES[i][1]}.jpg`, `img/${SAMPLES[i][1]}_d.png`, SAMPLES[i][2]);
+$('samples').onclick = e => { const b = e.target.closest('button'); if (b) sample(+b.dataset.i); };
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) stage.classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('over'); openFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => /^image/.test(f.type)); if (f) openFile(f); });
+
+// ---- 操作 ----
+$('styles').innerHTML = Object.entries(STYLES).map(([k, s]) => `<button data-v="${k}"><canvas width="${TW}" height="${TH + 24}"></canvas>${s.name}</button>`).join('');
+const INK = { oil: ['#efe6d2', '#c8401f'], impre: ['#efe6d2', '#2b62c4'], water: ['#fbfaf6', '#2f8f9c'], pencil: ['#fbfaf6', '#3a3a40'], sumi: ['#e9dfc6', '#1a1a1c'], dots: ['#efe6d2', '#e09a12'] };
+for (const b of $('styles').children) { // 実際の筆の形をそのまま見本にする
+  const k = b.dataset.v, c = b.firstChild, x = c.getContext('2d'), im = x.createImageData(TW, TH), rgb = hex(INK[k][1]), t = STYLES[k].brush * 4;
+  for (let i = 0; i < TW * TH; i++) { const o = (t * TW * TH + i) * 2, g = 1 + (BR[o + 1] / 255 - .5) * .7; for (let j = 0; j < 3; j++) im.data[i * 4 + j] = rgb[j] * 255 * g; im.data[i * 4 + 3] = BR[o]; }
+  x.fillStyle = INK[k][0]; x.fillRect(0, 0, TW, TH + 24); const o = document.createElement('canvas'); o.width = TW; o.height = TH; o.getContext('2d').putImageData(im, 0, 0);
+  if (k === 'dots') for (let i = 0; i < 6; i++) x.drawImage(o, 8 + i * 41, 14 + (i % 2) * 18, 38, 38); else x.drawImage(o, 6, 12, TW - 12, TH);
+}
+$('sliders').innerHTML = SLIDERS.map(([k, n, a, b]) => `<label class="sl"><span>${n}</span><input type="range" id="s-${k}" min="${a}" max="${b}" step="0.01"><output for="s-${k}"></output></label>`).join('');
+$('papers').innerHTML = PAPERS.map(([n, c], i) => `<button data-v="${i}" style="background:${c}!important;color:${i === 3 ? '#fff' : '#14161a'}">${n}</button>`).join('');
+function sync() {
+  for (const [id, v] of [['mode', S.mode], ['styles', S.style], ['papers', String(S.paper)]]) for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === v);
+  $('sway').setAttribute('aria-pressed', S.sway);
+  for (const [k, , a, b] of SLIDERS) { const e = $('s-' + k); e.value = S[k]; e.nextElementSibling.textContent = Math.round((S[k] - a) / (b - a) * 100); }
+  stage.style.background = PAPERS[S.paper][1]; dirty = true; save();
+}
+$('sliders').oninput = e => { S[e.target.id.slice(2)] = +e.target.value; sync(); };
+$('mode').onclick = e => { const v = e.target.dataset.v; if (v) { S.mode = v; sync(); } };
+$('styles').onclick = e => { const v = e.target.closest('button')?.dataset.v; if (!v) return; const { name, alpha, ink, mono, hue, brush, ...p } = STYLES[v]; Object.assign(S, p, { style: v, mode: 'stroke' }); if (still) S.boil = 0; sync(); };
+$('papers').onclick = e => { const v = e.target.dataset.v; if (v) { S.paper = +v; sync(); } };
+const home = () => { Object.assign(cam, { yaw: 0, pitch: 0, zoom: 1, px: 0, py: 0 }); time = 0; dirty = true; };
+const play = () => { S.mode = 'stroke'; sync(); T = 0; playing = 1; };
+$('home').onclick = () => { S.sway = false; home(); sync(); }; $('replay').onclick = play; $('sway').onclick = () => { S.sway = !S.sway; sync(); };
+$('fold').onclick = () => { const c = panel.classList.toggle('closed'); $('fold').setAttribute('aria-expanded', !c); $('fold').style.transform = c ? 'rotate(180deg)' : ''; const t = performance.now(), f = () => { dirty = true; if (performance.now() - t < 350) requestAnimationFrame(f); }; f(); };
+const lim = (v, a, b) => Math.min(b, Math.max(a, v));
+const bound = () => { cam.yaw = lim(cam.yaw, -.6, .6); cam.pitch = lim(cam.pitch, -.5, .5); cam.zoom = lim(cam.zoom, .15, 2.2); cam.px = lim(cam.px, -1.5, 1.5); cam.py = lim(cam.py, -1.5, 1.5); dirty = true; };
+const pts = new Map(); let held = 0;
+cv.onpointerdown = e => { try { cv.setPointerCapture(e.pointerId); } catch {} pts.set(e.pointerId, [e.clientX, e.clientY, e.button]); held = pts.size; };
+cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); held = pts.size; };
+cv.oncontextmenu = e => e.preventDefault();
+cv.onpointermove = e => {
+  const p = pts.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p[0], dy = e.clientY - p[1], u = 1.4 / Math.min(innerWidth, 900);
+  if (pts.size === 1) { if (p[2] === 2 || e.shiftKey) { cam.px += dx * u * cam.zoom; cam.py -= dy * u * cam.zoom; } else { cam.yaw += dx * u; cam.pitch += dy * u; } }
+  else { const o = [...pts.entries()].find(([k]) => k !== e.pointerId)[1], a = Math.hypot(p[0] - o[0], p[1] - o[1]), b = Math.hypot(e.clientX - o[0], e.clientY - o[1]); if (a > 8 && b > 8) cam.zoom *= a / b; cam.px += dx * u * .5 * cam.zoom; cam.py -= dy * u * .5 * cam.zoom; }
+  p[0] = e.clientX; p[1] = e.clientY; bound();
+};
+cv.addEventListener('wheel', e => { e.preventDefault(); cam.zoom *= Math.exp(e.deltaY * .0012); bound(); }, { passive: false });
+cv.onkeydown = e => { const m = { ArrowLeft: ['yaw', .05], ArrowRight: ['yaw', -.05], ArrowUp: ['pitch', .05], ArrowDown: ['pitch', -.05], w: ['zoom', -.05], s: ['zoom', .05], a: ['px', .04], d: ['px', -.04] }[e.key]; if (m) { e.preventDefault(); cam[m[0]] += m[1]; bound(); } };
+
+// ---- 保存 ----
+let dl = null; const dlReady = Promise.resolve(self.claude?.use?.('downloads')).then(d => dl = d || null, () => null);
+async function give(filename, blob) {
+  if (!dl && self.claude?.use) await Promise.race([dlReady, new Promise(r => setTimeout(r, 3000))]);
+  if (dl) { try { await dl.save({ filename, data: blob }); say(''); } catch (e) { e.code === 'declined' ? say('') : fail(e.code === 'host_unavailable' ? 'このアプリでは保存できません。ブラウザで開いてお試しください' : '保存できませんでした'); } return; }
+  if (self.claude?.use) return fail('この表示では保存できません');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9e3); say('');
+}
+$('png').onclick = async () => {
+  if (!scene) return; say('書き出しています');
+  const M = Math.max(scene.W, scene.H), k = 2048 / M, w = Math.round(scene.W * k), h = Math.round(scene.H * k), keep = [T, playing]; T = 1.3;
+  cv.width = w; cv.height = h; draw(w, h, view(time), Math.max(0, lastTick), 0, 1.7);
+  const b = await new Promise(r => cv.toBlob(r, 'image/png')); [T, playing] = keep; dirty = true;
+  give('hikkei.png', b);
+};
+function zip(name, data) { // 無圧縮ZIP
+  const t = new Uint32Array(256).map((_, i) => { for (let k = 0; k < 8; k++) i = i & 1 ? i >>> 1 ^ 0xEDB88320 : i >>> 1; return i; });
+  let c = -1; for (let i = 0; i < data.length; i++) c = t[(c ^ data[i]) & 255] ^ c >>> 8; c = ~c >>> 0;
+  const nb = new TextEncoder().encode(name), head = (sig, cen) => { const v = new DataView(new ArrayBuffer(cen ? 46 : 30)); v.setUint32(0, sig, true); let o = 4; if (cen) { v.setUint16(o, 20, true); o += 2; } v.setUint16(o, 20, true); v.setUint16(o + 8, 0x5b9b, true); v.setUint32(o + 10, c, true); v.setUint32(o + 14, data.length, true); v.setUint32(o + 18, data.length, true); v.setUint16(o + 22, nb.length, true); return v.buffer; };
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, 1, true); e.setUint16(10, 1, true); e.setUint32(12, 46 + nb.length, true); e.setUint32(16, 30 + nb.length + data.length, true);
+  return new Blob([head(0x04034b50), nb, data, head(0x02014b50, 1), nb, e.buffer], { type: 'application/zip' });
+}
+$('splat').onclick = () => {
+  if (!scene) return; const { data: d, n } = scene.gauss, buf = new ArrayBuffer(n * 32), f = new Float32Array(buf), b = new Uint8Array(buf), a = 1 / far();
+  for (let i = 0; i < n; i++) { // Y下向き(3DGS標準)
+    const o = i * 12, z = 1 / (a + (1 - a) * d[o + 2]), s = d[o + 6] * z * K;
+    f.set([d[o] * z * K, d[o + 1] * z * K, z, s, s, s * .5], i * 8);
+    b.set([d[o + 8] * 255, d[o + 9] * 255, d[o + 10] * 255, 245, 255, 128, 128, 128], i * 32 + 24);
+  }
+  give('hikkei-splat.zip', zip('hikkei.splat', b));
+};
+addEventListener('resize', () => dirty = true);
+cv.addEventListener('webglcontextlost', () => say('描画が中断されました。ページを再読み込みしてください'));
+if (hot?.data?.style) Object.assign(S, hot.data);
+sync(); start(); sample(0); requestAnimationFrame(frame);
+window.__h = { S, cam, sync, home, get scene() { return scene; }, set T(v) { T = v; playing = 0; dirty = true; }, openFile };
+</script></body></html>
